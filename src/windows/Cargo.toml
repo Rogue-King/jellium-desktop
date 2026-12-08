@@ -9,7 +9,6 @@ name = "jfn_windows"
 crate-type = ["rlib"]
 
 [target.'cfg(target_os = "windows")'.dependencies]
-jfn-compositor-core = { path = "../compositor_core" }
 jfn-gpu-paint = { path = "../gpu_paint" }
 jfn-input = { path = "../input" }
 jfn-mpv = { path = "../mpv" }
@@ -44,6 +43,7 @@ windows-core.workspace = true
 jfn-platform-abi = { path = "../platform_abi" }
 parking_lot.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
 tracing.workspace = true
 
 [lints]

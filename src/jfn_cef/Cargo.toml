@@ -12,8 +12,6 @@ crate-type = ["rlib"]
 parking_lot.workspace = true
 reqwest = { version = "0.12", default-features = false, features = ["http2", "rustls-tls-native-roots"] }
 cef = { workspace = true }
-crossbeam-channel.workspace = true
-crossbeam-utils.workspace = true
 futures-util = "0.3"
 jfn-color = { path = "../color" }
 jfn-config = { path = "../config" }
@@ -37,6 +35,9 @@ url = "2"
 # Dup'ing CEF's dmabuf plane fds at the accelerated-paint boundary.
 [target.'cfg(target_os = "linux")'.dependencies]
 nix.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread"] }
 
 [build-dependencies]
 gix = { workspace = true }

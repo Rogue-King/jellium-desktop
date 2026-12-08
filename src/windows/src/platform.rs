@@ -208,17 +208,13 @@ pub(crate) fn win_early_init() {}
 /// Poll interval for [`wait_for_hwnd`]'s bounded retry.
 const HWND_POLL_INTERVAL: Duration = Duration::from_millis(15);
 
-/// Blocks up to 5s for mpv to create its window and publish its window-id,
-/// by retrying a sync libmpv property read — safe here specifically because
-/// this runs as ordinary sequential boot code, not from inside an mpv event
-/// callback (the deadlock risk the sync-API rule in AGENTS.md is about is
-/// reentrancy from a callback, which this isn't).
+/// Waits up to 5s for mpv to create its window and publish its window-id, by
+/// retrying a sync libmpv property read. The sync read is safe in sequential
+/// boot code; the sync-API rule in AGENTS.md is about mpv event callbacks.
 ///
-/// Deliberately never touches `jfn_mpv::api::wait_event_owned`/mpv's shared
-/// event queue: startup property reads and the background-color write must
-/// reach `app.rs`'s `consume_boot_event`, or `StartupCapture` never completes.
-/// A short sleep-poll avoids stealing replies from that destructive-read FIFO.
-fn wait_for_hwnd() -> Option<HWND> {
+/// Never reads mpv's shared event queue: boot needs the startup property
+/// replies and the background-color write reply to complete.
+async fn wait_for_hwnd() -> Option<HWND> {
     let deadline = Instant::now() + Duration::from_secs(5);
     let Ok(window_id_prop) = std::ffi::CString::new("window-id") else {
         return None;
@@ -237,12 +233,18 @@ fn wait_for_hwnd() -> Option<HWND> {
         if Instant::now() >= deadline {
             return None;
         }
-        std::thread::sleep(HWND_POLL_INTERVAL);
+        tokio::time::sleep(HWND_POLL_INTERVAL).await;
     }
 }
 
-pub(crate) fn win_init(_mpv: *mut c_void) -> Result<(), jfn_platform_abi::PlatformInitError> {
-    let hwnd = match win_ensure_hwnd().or_else(wait_for_hwnd) {
+pub(crate) async fn win_init(
+    gpu: std::sync::Arc<jfn_gpu_paint::Surfaces>,
+) -> Result<(), jfn_platform_abi::PlatformInitError> {
+    let acquired = match win_ensure_hwnd() {
+        Some(hwnd) => Some(hwnd),
+        None => wait_for_hwnd().await,
+    };
+    let hwnd = match acquired {
         Some(hwnd) => hwnd,
         None => {
             return Err(jfn_platform_abi::PlatformInitError::backend(
@@ -255,9 +257,10 @@ pub(crate) fn win_init(_mpv: *mut c_void) -> Result<(), jfn_platform_abi::Platfo
     crate::window::republish()
         .map_err(|e| jfn_platform_abi::PlatformInitError::backend("Windows window sample", e))?;
 
-    crate::render::init(hwnd_from_raw(hwnd_raw))?;
+    crate::render::init(hwnd_from_raw(hwnd_raw), gpu)?;
 
-    crate::window::start_notifier();
+    crate::window::start_notifier()
+        .map_err(|e| jfn_platform_abi::PlatformInitError::backend("Windows window notifier", e))?;
     let mpv_tid = unsafe { GetWindowThreadProcessId(hwnd_from_raw(hwnd_raw), None) };
     let hook =
         unsafe { SetWindowsHookExW(WH_CALLWNDPROCRET, Some(mpv_wndproc_hook), None, mpv_tid) };
@@ -294,7 +297,7 @@ pub(crate) fn win_init(_mpv: *mut c_void) -> Result<(), jfn_platform_abi::Platfo
 /// composition tree and surfaces alive and rebinds everything attached to the
 /// old HWND: the WndProc hook, the composition target, the input child window
 /// and the media session.
-pub(crate) fn win_on_window_handle_changed(id: i64) {
+pub(crate) async fn win_on_window_handle_changed(id: i64) {
     if id <= 0 || jfn_playback::shutdown::jfn_shutting_down() {
         return;
     }
@@ -320,11 +323,13 @@ pub(crate) fn win_on_window_handle_changed(id: i64) {
         Ok(hook) => STATE.lock().wndproc_hook_raw = hook.0 as usize,
         Err(error) => tracing::error!("VO window hook rebind failed: {error}"),
     }
-    if let Err(error) = crate::render::rebind(hwnd) {
+    if let Err(error) = crate::render::rebind(hwnd).await {
         tracing::error!("VO composition target rebind failed: {error}");
     }
     crate::input::jfn_input_windows_recreate(raw);
-    jfn_windows_sink::jfn_windows_sink_stop();
+    if jfn_windows_sink::jfn_windows_sink_stop().is_err() {
+        tracing::error!("media sink thread panicked before the VO window rebind");
+    }
     jfn_windows_sink::jfn_windows_sink_start_for(raw as isize);
     if let Err(error) = crate::window::republish() {
         tracing::error!("VO window sample failed: {error}");
