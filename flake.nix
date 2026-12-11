@@ -17,6 +17,7 @@
           moltenvk
           lcms2
           libunibreak
+          zlib
           zimg
         ];
         dependencyPrefix = pkgs.symlinkJoin {

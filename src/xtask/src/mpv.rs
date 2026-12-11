@@ -37,6 +37,7 @@ pub fn build(out: &Path, cplayer: bool) -> Result<Mpv> {
             .arg(&src)
             .arg("--default-library=shared")
             .arg("-Dlibmpv=true")
+            .arg("-Dzlib=enabled")
             .arg(format!("-Dcplayer={cplayer_flag}"))
             .arg("-Dlua=luajit")
             .status()
@@ -48,6 +49,7 @@ pub fn build(out: &Path, cplayer: bool) -> Result<Mpv> {
         let status = Command::new("meson")
             .args(["configure"])
             .arg(&build_dir)
+            .arg("-Dzlib=enabled")
             .arg(format!("-Dcplayer={cplayer_flag}"))
             .status()
             .context("spawn meson configure")?;
